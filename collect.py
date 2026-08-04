@@ -1,7 +1,7 @@
 """
 X 계정 트래커 — 클라우드 수집기 (시간창 방식, 상태 저장 없음)
 ================================================================
-@dmjk001 + @jukan05 의 "직전 슬롯" 트윗만 수집 → new_tweets.json
+@dmjk001 + @jukan05 + @GavinSBaker 의 "직전 슬롯" 트윗만 수집 → new_tweets.json
 - WINDOW_HOURS(현재 3)마다 실행되는 루틴 전제. 매 실행은 [직전 슬롯, 현재 슬롯) 구간만 채택.
 - 상태 파일/토큰/ git push 불필요 (중복은 절대 시각 기준 비겹침 구간으로 방지).
 
@@ -39,7 +39,9 @@ KST = timezone(timedelta(hours=9))
 UTC = timezone.utc
 _HERE = Path(__file__).parent
 OUT_PATH = _HERE / "new_tweets.json"
-ACCOUNTS = ["dmjk001", "jukan05"]
+ACCOUNTS = ["dmjk001", "jukan05", "GavinSBaker"]
+# 텔레그램 표시명(@핸들 대신 사용). 계정 추가 시 ACCOUNTS 와 함께 갱신.
+DISPLAY_NAMES = {"dmjk001": "kuaixun", "jukan05": "Jukan", "GavinSBaker": "Gavin Baker"}
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 WINDOW_HOURS = 3  # 루틴 실행 주기(cron 0 */3 * * *)와 반드시 일치. 3시간 격자는 KST·UTC 양쪽 정렬됨.
@@ -282,6 +284,7 @@ def fetch_all() -> dict:
             kind = "retweet" if t.rt_id else ("quote" if t.quoted_id else "")
             rows.append({
                 "id": t.id, "author": t.author, "text": t.text,
+                "display": DISPLAY_NAMES.get(acc, acc),  # 텔레그램 표시명
                 "created_ts": t.created_at_ts,
                 "created_kst": datetime.fromtimestamp(t.created_at_ts, tz=KST).strftime("%Y-%m-%d %H:%M") if t.created_at_ts else "",
                 "fav": t.favorite_count, "rt": t.retweet_count,
