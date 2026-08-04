@@ -12,6 +12,7 @@ Claude가 작성한 메시지 파일을 텔레그램 채널로 전송.
 """
 import json
 import os
+import re
 import ssl
 import sys
 import urllib.parse
@@ -33,12 +34,10 @@ def normalize_chat_id(raw: str) -> str:
     return "@" + raw
 
 
-def split_message(text: str) -> list:
-    """4096자 제한 고려, \n\n 경계로 청크 분할."""
-    blocks = text.split("\n\n")
+def _pack(blocks: list, sep: str) -> list:
     chunks, cur = [], ""
     for b in blocks:
-        add = (("\n\n" if cur else "") + b)
+        add = ((sep if cur else "") + b)
         if len(cur) + len(add) > MAX and cur:
             chunks.append(cur)
             cur = b
@@ -47,6 +46,35 @@ def split_message(text: str) -> list:
     if cur:
         chunks.append(cur)
     return chunks
+
+
+def _fix_blockquote(chunks: list) -> list:
+    """청크 경계가 <blockquote> 내부에 걸리면 닫고/다시 열어 HTML 파스 오류 방지."""
+    out, reopen = [], False
+    for c in chunks:
+        if reopen:
+            c = "<blockquote>" + c
+        opens = len(re.findall(r"<blockquote\b", c))
+        closes = c.count("</blockquote>")
+        reopen = opens > closes
+        if reopen:
+            c += "</blockquote>"
+        out.append(c)
+    return out
+
+
+def split_message(text: str) -> list:
+    """4096자 제한 고려 청크 분할.
+    blockquote 안에 빈 줄이 올 수 있으므로 무조건 \n\n 분할은 태그를 가를 위험이 있다.
+    → 항목 경계(\n\n 직후 <b>)를 우선 사용, MAX 초과 항목만 빈 줄 경계로 재분할 후 태그 복구."""
+    items = re.split(r"\n\n(?=<b>)", text)
+    safe = []
+    for it in items:
+        if len(it) <= MAX:
+            safe.append(it)
+        else:
+            safe.extend(_fix_blockquote(_pack(it.split("\n\n"), "\n\n")))
+    return _pack(safe, "\n\n")
 
 
 def send_chunk(token: str, chat_id: str, text: str, ctx) -> tuple:
@@ -87,10 +115,14 @@ def main():
         print("메시지 비어있음 → 전송 생략")
         sys.exit(0)
 
-    # 프록시 인증서 우회용 비검증 SSL 컨텍스트
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    # 프록시 CA 번들이 있으면 검증 유지, 없을 때만 비검증 폴백
+    cafile = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("SSL_CERT_FILE")
+    if cafile and os.path.exists(cafile):
+        ctx = ssl.create_default_context(cafile=cafile)
+    else:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
 
     chunks = split_message(text)
     print(f"채널 {chat_id} 로 {len(chunks)}개 청크 전송...")
