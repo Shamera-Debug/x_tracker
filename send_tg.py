@@ -4,7 +4,7 @@
 Claude가 작성한 메시지 파일을 텔레그램 채널로 전송.
 - 토큰/채널: 환경변수 TELEGRAM_BOT_TOKEN, TELEGRAM_XTRACK_CHAT_ID
 - 인증서: 클라우드 TLS 가로채기 프록시 우회 (검증 비활성 컨텍스트)
-- 4096자 초과 시 빈 줄(\n\n) 경계로 분할 전송
+- 4096자 초과 시 항목(빈 줄 + <b>) 경계로 분할 전송
 - parse_mode=HTML, disable_web_page_preview=true
 
 사용:
@@ -12,6 +12,7 @@ Claude가 작성한 메시지 파일을 텔레그램 채널로 전송.
 """
 import json
 import os
+import re
 import ssl
 import sys
 import urllib.parse
@@ -33,11 +34,38 @@ def normalize_chat_id(raw: str) -> str:
     return "@" + raw
 
 
+def split_oversize(block: str) -> list:
+    """MAX 초과 단일 항목을 줄 경계로 분할. blockquote 안이면 닫고 다시 연다."""
+    out, cur, in_bq = [], "", False
+    for line in block.split("\n"):
+        add = (("\n" if cur else "") + line)
+        if len(cur) + len(add) > MAX - 30 and cur:
+            out.append(cur + ("</blockquote>" if in_bq else ""))
+            cur = ("<blockquote>" if in_bq else "") + line
+        else:
+            cur += add
+        opens = cur.count("<blockquote>") - cur.count("</blockquote>")
+        in_bq = opens > 0
+    if cur:
+        out.append(cur)
+    return out
+
+
 def split_message(text: str) -> list:
-    """4096자 제한 고려, \n\n 경계로 청크 분할."""
-    blocks = text.split("\n\n")
+    """4096자 제한 고려, 항목(<b>로 시작) 경계 우선 분할.
+
+    항목 내부의 빈 줄에서 끊으면 <blockquote> 가 쪼개져 텔레그램이 400을
+    돌려주므로, 경계는 '빈 줄 + <b>' 로만 잡는다.
+    """
+    blocks = [b for b in re.split(r"\n\n(?=<b>)", text) if b]
     chunks, cur = [], ""
     for b in blocks:
+        if len(b) > MAX:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.extend(split_oversize(b))
+            continue
         add = (("\n\n" if cur else "") + b)
         if len(cur) + len(add) > MAX and cur:
             chunks.append(cur)
