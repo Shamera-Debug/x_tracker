@@ -33,9 +33,8 @@ def normalize_chat_id(raw: str) -> str:
     return "@" + raw
 
 
-def split_message(text: str) -> list:
-    """4096자 제한 고려, \n\n 경계로 청크 분할."""
-    blocks = text.split("\n\n")
+def _pack(blocks: list) -> list:
+    """블록 리스트를 MAX 안에서 \n\n 로 이어붙여 청크로 묶는다."""
     chunks, cur = [], ""
     for b in blocks:
         add = (("\n\n" if cur else "") + b)
@@ -47,6 +46,43 @@ def split_message(text: str) -> list:
     if cur:
         chunks.append(cur)
     return chunks
+
+
+def split_blocks(text: str) -> list:
+    """항목(<b> 로 시작) 경계 우선 분할.
+
+    항목 본문에 빈 줄이 들어 있어도 <blockquote> 같은 태그가 잘리지 않도록
+    '\n\n<b>' 앞에서만 끊는다. 항목 하나가 MAX 를 넘을 때만 그 항목 내부를
+    다시 빈 줄로 쪼갠다(그 경우에만 태그가 잘릴 수 있음).
+    """
+    items, cur = [], []
+    for line in text.split("\n"):
+        if line.startswith("<b>") and cur and "".join(cur).strip():
+            items.append("\n".join(cur).strip())
+            cur = [line]
+        else:
+            cur.append(line)
+    if cur and "\n".join(cur).strip():
+        items.append("\n".join(cur).strip())
+
+    out = []
+    for it in items:
+        if len(it) <= MAX:
+            out.append(it)
+            continue
+        for part in _pack(it.split("\n\n")):
+            # 빈 줄조차 없는 초장문 항목은 최후 수단으로 길이로 자른다.
+            while len(part) > MAX:
+                out.append(part[:MAX])
+                part = part[MAX:]
+            if part:
+                out.append(part)
+    return out
+
+
+def split_message(text: str) -> list:
+    """4096자 제한 고려, 항목 경계 우선으로 청크 분할."""
+    return _pack(split_blocks(text))
 
 
 def send_chunk(token: str, chat_id: str, text: str, ctx) -> tuple:
