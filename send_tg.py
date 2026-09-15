@@ -34,14 +34,23 @@ def normalize_chat_id(raw: str) -> str:
 
 
 def split_message(text: str) -> list:
-    """4096자 제한 고려, \n\n 경계로 청크 분할."""
+    """4096자 제한 고려, \n\n 경계로 청크 분할.
+
+    blockquote 내부에 빈 줄이 있어도 태그가 갈라지지 않도록,
+    <blockquote>/</blockquote> 개수가 맞는 지점에서만 청크를 끊는다.
+    """
     blocks = text.split("\n\n")
     chunks, cur = [], ""
     for b in blocks:
         add = (("\n\n" if cur else "") + b)
         if len(cur) + len(add) > MAX and cur:
-            chunks.append(cur)
-            cur = b
+            if cur.count("<blockquote>") > cur.count("</blockquote>"):
+                # blockquote 한가운데서 끊길 때는 닫고 다음 청크에서 다시 연다
+                chunks.append(cur + "</blockquote>")
+                cur = "<blockquote>" + b
+            else:
+                chunks.append(cur)
+                cur = b
         else:
             cur += add
     if cur:
